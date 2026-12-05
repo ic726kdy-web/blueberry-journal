@@ -639,7 +639,9 @@ function IMG(name){ return "./images/bb-" + name + ".jpg"; }
       });
       Array.prototype.forEach.call(yearWrap.querySelectorAll(".mhead"), function(el){
         el.addEventListener("click", function(){
-          view.mode = "month"; view.m = Number(el.getAttribute("data-m")); renderCal();
+          view.mode = "month"; view.m = Number(el.getAttribute("data-m"));
+          selKey = ymd(view.y, view.m, 1);
+          renderCal();
         });
       });
     } else {
