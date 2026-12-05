@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>블루베리 농장 일지</title>
+<title>은곡블루베리 농장일지</title>
 <style>
   :root{
     --green:#23533A;
@@ -237,8 +237,8 @@
 <header>
   <div class="hdr-row">
     <div>
-      <h1>🫐 블루베리 농장 일지</h1>
-      <div class="sub" id="hdrSub">영암 학산면 · 약 300평 노지 재배</div>
+      <h1>🫐 은곡블루베리 농장일지</h1>
+      <div class="sub" id="hdrSub">영암군 학산면 은곡리 59</div>
     </div>
     <button class="mode-pill" id="toggleMode">1년 보기</button>
   </div>
@@ -314,7 +314,7 @@
         <h3>농장 정보</h3>
         <label class="lb">품종</label><input class="field" id="fVariety" placeholder="예) 듀크, 블루크롭">
         <label class="lb">그루 수</label><input class="field" id="fTrees" placeholder="예) 300주">
-        <label class="lb">면적 · 위치</label><input class="field" id="fArea" placeholder="영암군 학산면 · 약 300평">
+        <label class="lb">면적 · 위치</label><input class="field" id="fArea" placeholder="영암군 학산면 은곡리 59">
         <label class="lb">수확 시기</label><input class="field" id="fHarvest" placeholder="6월">
         <div style="margin-top:10px"><button class="btn" id="saveFarm">농장 정보 저장</button></div>
       </div>
@@ -363,6 +363,8 @@
   var MEMO_PREFIX = "memo_";
   var LOG_PREFIX = "log_";
   var FARM_KEY = "farm_info";
+  var FARM_AREA = "영암군 학산면 은곡리 59";
+  var FARM_AREA_OLD = "영암군 학산면 · 약 300평";
   var WDS = ["일","월","화","수","목","금","토"];
 
   var PHENO = {
@@ -417,7 +419,7 @@
       var raw = localStorage.getItem(FARM_KEY);
       if(raw) return JSON.parse(raw);
     }catch(e){}
-    return {variety:"", trees:"", area:"영암군 학산면 · 약 300평", harvest:"6월"};
+    return {variety:"", trees:"", area:FARM_AREA, harvest:"6월"};
   }
 
   function toast(msg){
@@ -684,11 +686,13 @@
       return '<div class="card"><h3>' + m + '월 · ' + esc(PHENO[m][0]) + '</h3><p>' + esc(PHENO[m][1]) + '</p></div>';
     }).join("");
     var f = getFarm();
+    var area = f.area || FARM_AREA;
+    if(area === FARM_AREA_OLD) area = FARM_AREA;  /* 예전 기본값은 새 주소로 표시 */
     document.getElementById("fVariety").value = f.variety || "";
     document.getElementById("fTrees").value = f.trees || "";
-    document.getElementById("fArea").value = f.area || "영암군 학산면 · 약 300평";
+    document.getElementById("fArea").value = area;
     document.getElementById("fHarvest").value = f.harvest || "6월";
-    if(f.area) document.getElementById("hdrSub").textContent = f.area + (f.variety ? " · " + f.variety : "");
+    document.getElementById("hdrSub").textContent = area + (f.variety ? " · " + f.variety : "");
   }
   document.getElementById("saveFarm").onclick = function(){
     var farm = {
