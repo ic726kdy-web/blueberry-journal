@@ -667,12 +667,27 @@ function IMG(name){ return "./images/bb-" + name + ".jpg"; }
   }
   function apiPost(items){
     if(!SYNC_URL) return Promise.reject(new Error("no-url"));
+    var payload = JSON.stringify({action:"bulk_set", items:items});
     /* text/plain 으로 보내야 브라우저가 CORS 사전 요청(preflight)을 보내지 않습니다 */
     return fetch(SYNC_URL, {
       method:"POST",
-      mode:"no-cors",
       headers:{"Content-Type":"text/plain;charset=utf-8"},
-      body:JSON.stringify({action:"bulk_set", items:items})
+      body:payload
+    }).then(function(r){
+      return r.text().then(function(txt){
+        var res = null;
+        try{ res = JSON.parse(txt); }catch(e){}
+        if(res && res.ok === false) throw new Error(res.error || "server-error");
+        return res || {ok:true};
+      });
+    }, function(){
+      /* 응답을 읽을 수 없는 곳(미니앱 등)에서는 보내기만 합니다 */
+      return fetch(SYNC_URL, {
+        method:"POST",
+        mode:"no-cors",
+        headers:{"Content-Type":"text/plain;charset=utf-8"},
+        body:payload
+      });
     });
   }
 
@@ -682,6 +697,7 @@ function IMG(name){ return "./images/bb-" + name + ".jpg"; }
     if(syncTimer) clearTimeout(syncTimer);
     syncTimer = setTimeout(flushPush, 400);
   }
+  var syncRetry = 0;
   function flushPush(){
     syncTimer = null;
     var keys = Object.keys(syncPending);
@@ -690,12 +706,19 @@ function IMG(name){ return "./images/bb-" + name + ".jpg"; }
     syncPending = {};
     setSync("saving");
     apiPost(items).then(function(){
+      syncRetry = 0;
       if(Object.keys(syncPending).length){ flushPush(); return; }
       setSync("saved");
       setTimeout(function(){ if(syncState === "saved") setSync("ok"); }, 1500);
     }).catch(function(){
+      /* 같은 값을 다시 보내도 결과가 같으므로(멱등) 안전하게 재시도합니다 */
       items.forEach(function(it){ if(it && !syncPending[it.key]) syncPending[it.key] = it; });
       setSync("local");
+      syncRetry++;
+      if(syncRetry > 6) return;
+      if(syncTimer) clearTimeout(syncTimer);
+      var wait = Math.min(30000, 1200 * Math.pow(2, syncRetry));
+      syncTimer = setTimeout(flushPush, wait);
     });
   }
 
