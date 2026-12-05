@@ -901,5 +901,15 @@ function IMG(name){ return "./images/bb-" + name + ".jpg"; }
   renderCal(); renderLogs(); renderGuide();
 })();
 </script>
+
+<script>
+/* 미리보기용: ?m=6 처럼 월을 주면 그 달까지 넘겨서 보여 줍니다 (임시) */
+(function(){
+  var m = Number((new URLSearchParams(location.search)).get("m") || 0);
+  if(!m || m > 12) return;
+  var n = (m - 12 + 12) % 12;
+  for(var i=0;i<n;i++){ document.getElementById("nextM").click(); }
+})();
+</script>
 </body>
 </html>
