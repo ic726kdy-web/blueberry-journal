@@ -122,6 +122,21 @@
     text-shadow:0 1px 6px rgba(0,0,0,.3);
   }
   .mode-pill:active{transform:scale(.96);}
+  .chiprow{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
+  .sync-pill{
+    display:inline-flex; align-items:center; gap:6px;
+    border:1px solid rgba(255,255,255,.28); background:rgba(14,26,19,.42);
+    -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px);
+    color:#fff; font-size:11.5px; font-weight:700; padding:7px 11px;
+    border-radius:999px; cursor:pointer; white-space:nowrap;
+    box-shadow:0 4px 18px rgba(0,0,0,.18);
+    transition:background .3s ease, border-color .3s ease;
+  }
+  .sync-pill .ic{font-size:12px; display:inline-block;}
+  .sync-pill.saving{background:rgba(44,50,120,.52); border-color:rgba(196,205,255,.5);}
+  .sync-pill.saving .ic{animation:spin 1.1s linear infinite;}
+  .sync-pill.off{background:rgba(74,60,18,.52); border-color:rgba(255,226,150,.5);}
+  @keyframes spin{from{transform:rotate(0deg);} to{transform:rotate(360deg);}}
   .season-chip{
     align-self:flex-start; display:inline-flex; align-items:center; gap:8px;
     background:rgba(14,26,19,.42); border:1px solid rgba(255,255,255,.28);
@@ -342,10 +357,15 @@
       </div>
       <button class="mode-pill" id="toggleMode">1년 보기</button>
     </div>
-    <div class="season-chip" id="seasonChip">
-      <span class="sc-month" id="scMonth">12월</span>
-      <span class="sc-dot" aria-hidden="true"></span>
-      <span class="sc-stage" id="scStage">휴면</span>
+    <div class="chiprow">
+      <div class="season-chip" id="seasonChip">
+        <span class="sc-month" id="scMonth">12월</span>
+        <span class="sc-dot" aria-hidden="true"></span>
+        <span class="sc-stage" id="scStage">휴면</span>
+      </div>
+      <button class="sync-pill" id="syncPill" type="button" aria-label="시트에서 새로 불러오기">
+        <span class="ic" id="syncIc">☁️</span><span id="syncText">시트 확인 중</span>
+      </button>
     </div>
   </div>
 </header>
@@ -569,8 +589,13 @@ function IMG(name){ return "./images/bb-" + name + ".jpg"; }
   }
   function setMemo(dateKey, obj){
     try{
-      if(!obj || (!obj.text && !obj.todo)) localStorage.removeItem(MEMO_PREFIX + dateKey);
-      else localStorage.setItem(MEMO_PREFIX + dateKey, JSON.stringify(obj));
+      if(!obj || (!obj.text && !obj.todo)){
+        localStorage.removeItem(MEMO_PREFIX + dateKey);
+        push(MEMO_PREFIX + dateKey, null);
+      } else {
+        localStorage.setItem(MEMO_PREFIX + dateKey, JSON.stringify(obj));
+        push(MEMO_PREFIX + dateKey, obj);
+      }
     }catch(e){ toast("저장할 수 없어요"); }
   }
   function getAllMemos(){
@@ -609,6 +634,121 @@ function IMG(name){ return "./images/bb-" + name + ".jpg"; }
   function pad(n){ return n<10 ? "0"+n : ""+n; }
   function ymd(y,m,d){ return y+"-"+pad(m)+"-"+pad(d); }
   function esc(s){ return String(s).replace(/[&<>]/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;"}[c]; }); }
+
+  /* ================= 구글 시트 실시간 동기화 ================= */
+  var SYNC_URL = "https://script.google.com/macros/s/AKfycbxsJ2fxsNW1dilRtbQmlPTFgzj2YypMTPJogCYTjsxqyKvk96HK7OSShUXWG3WIOO-W_Q/exec";
+  var SYNC_UI = {
+    idle:   ["☁️", "시트 확인 중"],
+    ok:     ["☁️", "시트 연결됨"],
+    saving: ["🌐", "저장 중…"],
+    saved:  ["☁️", "시트에 저장됨"],
+    local:  ["📴", "기기에만 저장"]
+  };
+  var syncState = "idle";
+  var syncPending = {};
+  var syncTimer = null;
+  var syncBusy = false;
+
+  function setSync(state){
+    syncState = state;
+    var ui = SYNC_UI[state] || SYNC_UI.idle;
+    var el = document.getElementById("syncPill");
+    if(!el) return;
+    el.className = "sync-pill" + (state === "idle" || state === "saving" ? " saving" : "") + (state === "local" ? " off" : "");
+    el.title = ui[1] + " · 눌러서 시트에서 새로 불러오기";
+    document.getElementById("syncIc").textContent = ui[0];
+    document.getElementById("syncText").textContent = ui[1];
+  }
+
+  function apiGet(){
+    if(!SYNC_URL) return Promise.reject(new Error("no-url"));
+    return fetch(SYNC_URL + "?t=" + Date.now(), {method:"GET", cache:"no-store"})
+      .then(function(r){ return r.json(); });
+  }
+  function apiPost(items){
+    if(!SYNC_URL) return Promise.reject(new Error("no-url"));
+    /* text/plain 으로 보내야 브라우저가 CORS 사전 요청(preflight)을 보내지 않습니다 */
+    return fetch(SYNC_URL, {
+      method:"POST",
+      mode:"no-cors",
+      headers:{"Content-Type":"text/plain;charset=utf-8"},
+      body:JSON.stringify({action:"bulk_set", items:items})
+    });
+  }
+
+  /* 바뀐 항목을 모아 두었다가 한 번에 시트로 보냅니다 */
+  function push(key, value){
+    syncPending[key] = {key:key, value:(value === undefined ? null : value)};
+    if(syncTimer) clearTimeout(syncTimer);
+    syncTimer = setTimeout(flushPush, 400);
+  }
+  function flushPush(){
+    syncTimer = null;
+    var keys = Object.keys(syncPending);
+    if(!keys.length) return;
+    var items = keys.map(function(k){ return syncPending[k]; });
+    syncPending = {};
+    setSync("saving");
+    apiPost(items).then(function(){
+      if(Object.keys(syncPending).length){ flushPush(); return; }
+      setSync("saved");
+      setTimeout(function(){ if(syncState === "saved") setSync("ok"); }, 1500);
+    }).catch(function(){
+      items.forEach(function(it){ if(it && !syncPending[it.key]) syncPending[it.key] = it; });
+      setSync("local");
+    });
+  }
+
+  function localKeys(){
+    var out = [];
+    try{
+      for(var i=0; i<localStorage.length; i++){
+        var k = localStorage.key(i);
+        if(k && (k.indexOf(MEMO_PREFIX) === 0 || k.indexOf(LOG_PREFIX) === 0 || k === FARM_KEY)) out.push(k);
+      }
+    }catch(e){}
+    return out;
+  }
+  function readLocal(k){
+    try{
+      var raw = localStorage.getItem(k);
+      if(raw === null) return null;
+      try{ return JSON.parse(raw); }catch(e){ return raw; }
+    }catch(e){ return null; }
+  }
+  function renderAll(){ renderCal(); renderLogs(); renderGuide(); }
+
+  function loadFromSheet(first){
+    if(!SYNC_URL){ setSync("local"); return; }
+    if(syncBusy) return;
+    syncBusy = true;
+    if(first) setSync("idle");
+    apiGet().then(function(res){
+      if(!res || !res.ok) throw new Error((res && res.error) || "bad-response");
+      var data = res.data || {};
+      /* 시트에 아직 없는 이 기기의 기록은 시트로 올려서 살립니다 */
+      var upload = [];
+      localKeys().forEach(function(k){
+        if(!(k in data)){
+          var v = readLocal(k);
+          if(v !== null) upload.push({key:k, value:v});
+        }
+      });
+      /* 시트 -> 이 기기 */
+      Object.keys(data).forEach(function(k){
+        var v = data[k];
+        if(v === null){ try{ localStorage.removeItem(k); }catch(e){} return; }
+        try{ localStorage.setItem(k, (typeof v === "string") ? v : JSON.stringify(v)); }catch(e){}
+      });
+      if(upload.length) apiPost(upload).catch(function(){});
+      renderAll();
+      setSync("ok");
+      if(!first) toast(upload.length ? ("시트에서 불러왔어요 · 이 기기 기록 " + upload.length + "건 올림") : "시트에서 불러왔어요");
+    }).catch(function(){
+      setSync("local");
+      if(!first) toast("시트에 연결하지 못했어요. 이 기기에 저장합니다");
+    }).then(function(){ syncBusy = false; });
+  }
 
   var today = new Date();
   var view = {y: today.getFullYear(), m: today.getMonth()+1, mode:"month"};
@@ -735,8 +875,11 @@ function IMG(name){ return "./images/bb-" + name + ".jpg"; }
     var mNum = Number(parts[1]);
     document.getElementById("memoTitle").textContent = mNum + "월 " + Number(parts[2]) + "일 메모";
     document.getElementById("memoStage").textContent = PHENO[mNum][0];
-    document.getElementById("memoText").value = e.text || "";
-    document.getElementById("memoTodo").value = e.todo || "";
+    /* 입력 중인 칸은 그대로 두어 커서가 튀지 않게 합니다 */
+    var act = document.activeElement;
+    var mt = document.getElementById("memoText"), md = document.getElementById("memoTodo");
+    if(act !== mt) mt.value = e.text || "";
+    if(act !== md) md.value = e.todo || "";
   }
 
   document.getElementById("toggleMode").onclick = function(){
@@ -762,7 +905,22 @@ function IMG(name){ return "./images/bb-" + name + ".jpg"; }
     var td = document.getElementById("memoTodo").value.trim();
     setMemo(selKey, {text:t, todo:td});
     renderCal(); toast("저장했어요");
-  };
+  };  /* 메모는 입력을 멀치면 800ms 뒤 자동 저장 (시트로도 보냅니다) */
+  (function bindMemoAuto(){
+    var tm = null;
+    function onType(){
+      if(tm) clearTimeout(tm);
+      tm = setTimeout(function(){
+        var t = document.getElementById("memoText").value.trim();
+        var td = document.getElementById("memoTodo").value.trim();
+        setMemo(selKey, (t || td) ? {text:t, todo:td} : null);
+        renderCal();
+      }, 800);
+    }
+    document.getElementById("memoText").addEventListener("input", onType);
+    document.getElementById("memoTodo").addEventListener("input", onType);
+  })();
+
   document.getElementById("clearMemo").onclick = function(){
     setMemo(selKey, null);
     renderCal(); toast("지웠어요");
@@ -821,6 +979,7 @@ function IMG(name){ return "./images/bb-" + name + ".jpg"; }
       b.onclick = function(){
         var id = b.getAttribute("data-id");
         localStorage.removeItem(LOG_PREFIX + id);
+        push(LOG_PREFIX + id, null);
         renderLogs(); toast("삭제했어요");
       };
     });
@@ -831,7 +990,9 @@ function IMG(name){ return "./images/bb-" + name + ".jpg"; }
     if(!d){ toast("날짜를 골라 주세요"); return; }
     if(!t){ toast("내용을 적어 주세요"); return; }
     var id = String(Date.now());
-    localStorage.setItem(LOG_PREFIX + id, JSON.stringify({id:id, date:d, type:curLogType, text:t}));
+    var item = {id:id, date:d, type:curLogType, text:t};
+    localStorage.setItem(LOG_PREFIX + id, JSON.stringify(item));
+    push(LOG_PREFIX + id, item);
     document.getElementById("logText").value = "";
     renderLogs(); toast("일지에 추가했어요");
   };
@@ -885,6 +1046,7 @@ function IMG(name){ return "./images/bb-" + name + ".jpg"; }
       harvest: document.getElementById("fHarvest").value.trim()
     };
     localStorage.setItem(FARM_KEY, JSON.stringify(farm));
+    push(FARM_KEY, farm);
     renderGuide();
     toast("저장했어요");
   };
@@ -906,6 +1068,11 @@ function IMG(name){ return "./images/bb-" + name + ".jpg"; }
   /* ================= 시작 ================= */
   document.getElementById("logDate").value = ymd(today.getFullYear(), today.getMonth()+1, today.getDate());
   renderCal(); renderLogs(); renderGuide();
+  document.getElementById("syncPill").onclick = function(){
+    if(syncTimer){ clearTimeout(syncTimer); flushPush(); }
+    loadFromSheet(false);
+  };
+  loadFromSheet(true);
 })();
 </script>
 </body>
