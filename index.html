@@ -694,6 +694,7 @@ function IMG(name){ return "./images/bb-" + name + ".jpg"; }
   /* 바뀐 항목을 모아 두었다가 한 번에 시트로 보냅니다 */
   function push(key, value){
     syncPending[key] = {key:key, value:(value === undefined ? null : value)};
+    markDirty(key);
     if(syncTimer) clearTimeout(syncTimer);
     syncTimer = setTimeout(flushPush, 400);
   }
@@ -707,6 +708,7 @@ function IMG(name){ return "./images/bb-" + name + ".jpg"; }
     setSync("saving");
     apiPost(items).then(function(){
       syncRetry = 0;
+      clearDirty(items.map(function(it){ return it.key; }));
       if(Object.keys(syncPending).length){ flushPush(); return; }
       setSync("saved");
       setTimeout(function(){ if(syncState === "saved") setSync("ok"); }, 1500);
@@ -741,6 +743,21 @@ function IMG(name){ return "./images/bb-" + name + ".jpg"; }
   }
   function renderAll(){ renderCal(); renderLogs(); renderGuide(); }
 
+  /* 아직 시트에 못 올린 내 편집 목록 (다음에 열었을 때 시트 값으로 덮어쓰지 않도록) */
+  var DIRTY_KEY = "__sync_dirty";
+  function readDirty(){
+    try{ var raw = localStorage.getItem(DIRTY_KEY); return raw ? JSON.parse(raw) : []; }catch(e){ return []; }
+  }
+  function writeDirty(arr){ try{ localStorage.setItem(DIRTY_KEY, JSON.stringify(arr)); }catch(e){} }
+  function markDirty(k){
+    var a = readDirty();
+    if(a.indexOf(k) < 0){ a.push(k); writeDirty(a); }
+  }
+  function clearDirty(keys){
+    var a = readDirty().filter(function(k){ return keys.indexOf(k) < 0; });
+    writeDirty(a);
+  }
+
   function loadFromSheet(first){
     if(!SYNC_URL){ setSync("local"); return; }
     if(syncBusy) return;
@@ -749,21 +766,33 @@ function IMG(name){ return "./images/bb-" + name + ".jpg"; }
     apiGet().then(function(res){
       if(!res || !res.ok) throw new Error((res && res.error) || "bad-response");
       var data = res.data || {};
-      /* 시트에 아직 없는 이 기기의 기록은 시트로 올려서 살립니다 */
+      var dirty = readDirty();
+      /* 시트에 아직 없는 기록과 아직 못 올린 내 편집은 시트로 올립니다 */
       var upload = [];
+      var seen = {};
       localKeys().forEach(function(k){
-        if(!(k in data)){
+        if(!(k in data) || dirty.indexOf(k) >= 0){
           var v = readLocal(k);
-          if(v !== null) upload.push({key:k, value:v});
+          upload.push({key:k, value:v});
+          seen[k] = 1;
         }
       });
-      /* 시트 -> 이 기기 */
+      /* 기기에서 지운 기록도 시트에서 지웁니다 */
+      dirty.forEach(function(k){
+        if(!seen[k] && readLocal(k) === null) upload.push({key:k, value:null});
+      });
+      /* 시트 -> 이 기기 (아직 못 올린 내 편집은 건드리지 않습니다) */
       Object.keys(data).forEach(function(k){
+        if(dirty.indexOf(k) >= 0) return;
         var v = data[k];
         if(v === null){ try{ localStorage.removeItem(k); }catch(e){} return; }
         try{ localStorage.setItem(k, (typeof v === "string") ? v : JSON.stringify(v)); }catch(e){}
       });
-      if(upload.length) apiPost(upload).catch(function(){});
+      if(upload.length){
+        apiPost(upload).then(function(){
+          clearDirty(upload.map(function(it){ return it.key; }));
+        }).catch(function(){});
+      }
       renderAll();
       setSync("ok");
       if(!first) toast(upload.length ? ("시트에서 불러왔어요 · 이 기기 기록 " + upload.length + "건 올림") : "시트에서 불러왔어요");
